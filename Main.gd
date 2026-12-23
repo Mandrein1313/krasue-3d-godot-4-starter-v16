@@ -3,24 +3,28 @@ extends Node3D
 var player: CharacterBody3D
 var camera: Camera3D
 var flashlight: SpotLight3D
-var krasue_node: Node3D
-var krasue_light: OmniLight3D
 var scream_player: AudioStreamPlayer3D
-
-var orb_core_mesh: MeshInstance3D
-var orb_halo_mesh: MeshInstance3D
-var orb_core_mat: StandardMaterial3D
-var orb_halo_mat: StandardMaterial3D
-var orb_rings: Array[MeshInstance3D] = []
 
 var speed := 5.0
 var yaw := 0.0
 var pitch := 0.0
-var krasue_speed := 2.4
-var krasue_time := 0.0
-var scream_cooldown := 0.0
 var touch_move := Vector2.ZERO
 var is_mobile_ui := true
+
+# ระบบเลือดและเกม
+var player_hp := 100.0
+var max_hp := 100.0
+var is_game_over := false
+var survival_time := 0.0
+var hp_label: Label
+var time_label: Label
+var gameover_label: Label
+var restart_btn: Button
+
+# กระสือหลายตัว
+var krasues: Array[Node3D] = []
+var krasue_speed := 2.3
+const MAX_KRASUES := 3
 
 const COLOR_GREEN := Color(0.08, 1.0, 0.25)
 const COLOR_RED := Color(1.0, 0.08, 0.08)
@@ -29,13 +33,12 @@ func _ready() -> void:
 	_setup_environment()
 	_setup_ground()
 	_setup_player()
-	_setup_krasue()
+	_setup_krasues()
 	_setup_hud()
 
 func _setup_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	# ปรับพื้นหลังและแสงแวดล้อมให้สว่างขึ้น มองเห็นฉากชัดเจน
 	env.background_color = Color(0.10, 0.13, 0.20)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.55, 0.62, 0.78)
@@ -48,7 +51,6 @@ func _setup_environment() -> void:
 	world_env.environment = env
 	add_child(world_env)
 
-	# เพิ่มแสงจันทร์ (DirectionalLight3D) ช่วยให้มองเห็นพื้นและต้นไม้รอบตัวชัดขึ้น
 	var moon := DirectionalLight3D.new()
 	moon.light_color = Color(0.85, 0.90, 1.0)
 	moon.light_energy = 1.35
@@ -61,7 +63,6 @@ func _setup_ground() -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(80, 80)
 	var mat := StandardMaterial3D.new()
-	# ปรับสีพื้นให้สว่างขึ้นเล็กน้อยเพื่อให้แยกกับเงาและต้นไม้ได้ชัด
 	mat.albedo_color = Color(0.24, 0.31, 0.22)
 	mat.roughness = 0.90
 	plane.material = mat
@@ -110,7 +111,6 @@ func _setup_player() -> void:
 	camera.position = Vector3(0, 1.6, 0)
 	player.add_child(camera)
 
-	# เพิ่มความสว่างและระยะไฟฉาย
 	flashlight = SpotLight3D.new()
 	flashlight.light_color = Color(1.0, 0.97, 0.88)
 	flashlight.light_energy = 7.0
@@ -119,6 +119,55 @@ func _setup_player() -> void:
 	camera.add_child(flashlight)
 
 	add_child(player)
+
+func _create_one_krasue(pos: Vector3) -> Node3D:
+	var krasue_node := Node3D.new()
+	krasue_node.position = pos
+
+	var model_path := "res://models/krasue.glb"
+	if ResourceLoader.exists(model_path):
+		var packed := load(model_path) as PackedScene
+		if packed != null:
+			var model := packed.instantiate()
+			model.scale = Vector3(1.0, 1.0, 1.0)
+			_apply_krasue_materials(model)
+			krasue_node.add_child(model)
+	else:
+		var fallback := MeshInstance3D.new()
+		fallback.mesh = SphereMesh.new()
+		krasue_node.add_child(fallback)
+
+	_setup_fire_orb(krasue_node)
+
+	var light := OmniLight3D.new()
+	light.light_color = COLOR_GREEN
+	light.light_energy = 5.5
+	light.omni_range = 13.0
+	light.position = Vector3(0, 0.35, 0)
+	krasue_node.add_child(light)
+	krasue_node.set_meta("light", light)
+	krasue_node.set_meta("time", randf() * 10.0)
+	krasue_node.set_meta("attack_cooldown", 0.0)
+
+	add_child(krasue_node)
+	return krasue_node
+
+func _setup_krasues() -> void:
+	var positions = [
+		Vector3(0, 1.8, -8),
+		Vector3(12, 1.8, -5),
+		Vector3(-10, 1.8, -12)
+	]
+	for p in positions:
+		krasues.append(_create_one_krasue(p))
+
+	scream_player = AudioStreamPlayer3D.new()
+	var audio_path := "res://audio/krasue.mp3"
+	if ResourceLoader.exists(audio_path):
+		scream_player.stream = load(audio_path)
+	scream_player.unit_size = 6.0
+	scream_player.max_distance = 35.0
+	add_child(scream_player)
 
 func _apply_krasue_materials(root: Node) -> void:
 	var eye_mat := StandardMaterial3D.new()
@@ -149,104 +198,51 @@ func _setup_fire_orb(parent: Node3D) -> void:
 	orb_anchor.position = Vector3(0.0, 0.15, 0.0)
 	parent.add_child(orb_anchor)
 
-	orb_core_mesh = MeshInstance3D.new()
+	var core := MeshInstance3D.new()
 	var core_sphere := SphereMesh.new()
 	core_sphere.radius = 0.34
 	core_sphere.height = 0.68
-	core_sphere.radial_segments = 24
-	core_sphere.rings = 16
-	orb_core_mesh.mesh = core_sphere
-
-	orb_core_mat = StandardMaterial3D.new()
-	orb_core_mat.albedo_color = COLOR_GREEN
-	orb_core_mat.emission_enabled = true
-	orb_core_mat.emission = COLOR_GREEN
-	orb_core_mat.emission_energy_multiplier = 4.5
-	orb_core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	orb_core_mesh.material_override = orb_core_mat
-	orb_anchor.add_child(orb_core_mesh)
-
-	orb_halo_mesh = MeshInstance3D.new()
-	var halo_sphere := SphereMesh.new()
-	halo_sphere.radius = 0.68
-	halo_sphere.height = 1.36
-	halo_sphere.radial_segments = 24
-	halo_sphere.rings = 16
-	orb_halo_mesh.mesh = halo_sphere
-
-	orb_halo_mat = StandardMaterial3D.new()
-	orb_halo_mat.albedo_color = Color(0.1, 1.0, 0.3, 0.28)
-	orb_halo_mat.emission_enabled = true
-	orb_halo_mat.emission = COLOR_GREEN
-	orb_halo_mat.emission_energy_multiplier = 2.2
-	orb_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	orb_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	orb_halo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	orb_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	orb_halo_mesh.material_override = orb_halo_mat
-	orb_anchor.add_child(orb_halo_mesh)
-
-	for i in range(2):
-		var ring_inst := MeshInstance3D.new()
-		var torus := TorusMesh.new()
-		torus.inner_radius = 0.56 + i * 0.14
-		torus.outer_radius = 0.63 + i * 0.14
-		torus.rings = 28
-		torus.ring_segments = 12
-		ring_inst.mesh = torus
-		var rmat := StandardMaterial3D.new()
-		rmat.albedo_color = COLOR_RED if i == 1 else COLOR_GREEN
-		rmat.emission_enabled = true
-		rmat.emission = COLOR_RED if i == 1 else COLOR_GREEN
-		rmat.emission_energy_multiplier = 3.0
-		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		ring_inst.material_override = rmat
-		orb_anchor.add_child(ring_inst)
-		orb_rings.append(ring_inst)
-
-func _setup_krasue() -> void:
-	krasue_node = Node3D.new()
-	krasue_node.position = Vector3(0, 1.8, -8)
-
-	var model_path := "res://models/krasue.glb"
-	if ResourceLoader.exists(model_path):
-		var packed := load(model_path) as PackedScene
-		if packed != null:
-			var model := packed.instantiate()
-			model.scale = Vector3(1.0, 1.0, 1.0)
-			_apply_krasue_materials(model)
-			krasue_node.add_child(model)
-	else:
-		var fallback := MeshInstance3D.new()
-		fallback.mesh = SphereMesh.new()
-		krasue_node.add_child(fallback)
-
-	_setup_fire_orb(krasue_node)
-
-	krasue_light = OmniLight3D.new()
-	krasue_light.light_color = COLOR_GREEN
-	krasue_light.light_energy = 5.5
-	krasue_light.omni_range = 13.0
-	krasue_light.position = Vector3(0, 0.35, 0)
-	krasue_node.add_child(krasue_light)
-
-	scream_player = AudioStreamPlayer3D.new()
-	var audio_path := "res://audio/krasue.mp3"
-	if ResourceLoader.exists(audio_path):
-		scream_player.stream = load(audio_path)
-	scream_player.unit_size = 6.0
-	scream_player.max_distance = 35.0
-	krasue_node.add_child(scream_player)
-
-	add_child(krasue_node)
+	core.mesh = core_sphere
+	var core_mat := StandardMaterial3D.new()
+	core_mat.albedo_color = COLOR_GREEN
+	core_mat.emission_enabled = true
+	core_mat.emission = COLOR_GREEN
+	core_mat.emission_energy_multiplier = 4.5
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core.material_override = core_mat
+	orb_anchor.add_child(core)
+	parent.set_meta("orb_core", core)
+	parent.set_meta("orb_core_mat", core_mat)
 
 func _setup_hud() -> void:
 	var canvas := CanvasLayer.new()
-	var label := Label.new()
-	label.text = "ล่ากระสือ 3D | ลากหน้าจอเพื่อหันมุมกล้อง | กดปุ่มเดินหรือใช้ WASD"
-	label.position = Vector2(20, 18)
-	canvas.add_child(label)
+
+	hp_label = Label.new()
+	hp_label.text = "เลือด: 100"
+	hp_label.position = Vector2(20, 18)
+	hp_label.add_theme_font_size_override("font_size", 28)
+	canvas.add_child(hp_label)
+
+	time_label = Label.new()
+	time_label.text = "เวลา: 0 วิ"
+	time_label.position = Vector2(20, 55)
+	time_label.add_theme_font_size_override("font_size", 24)
+	canvas.add_child(time_label)
+
+	gameover_label = Label.new()
+	gameover_label.text = "คุณถูกกระสือกิน!\nกดปุ่มด้านล่างเพื่อเริ่มใหม่"
+	gameover_label.position = Vector2(200, 280)
+	gameover_label.add_theme_font_size_override("font_size", 32)
+	gameover_label.visible = false
+	canvas.add_child(gameover_label)
+
+	restart_btn = Button.new()
+	restart_btn.text = "เริ่มใหม่"
+	restart_btn.position = Vector2(500, 420)
+	restart_btn.size = Vector2(200, 70)
+	restart_btn.visible = false
+	restart_btn.pressed.connect(_restart_game)
+	canvas.add_child(restart_btn)
 
 	if is_mobile_ui:
 		var btn_up := _make_btn("▲", Vector2(95, 510), Vector2(68, 68))
@@ -284,6 +280,8 @@ func _make_btn(txt: String, pos: Vector2, sz: Vector2) -> Button:
 	return b
 
 func _input(event: InputEvent) -> void:
+	if is_game_over:
+		return
 	if event is InputEventScreenDrag:
 		yaw -= event.relative.x * 0.005
 		pitch = clamp(pitch - event.relative.y * 0.004, -1.0, 1.0)
@@ -291,6 +289,13 @@ func _input(event: InputEvent) -> void:
 		camera.rotation.x = pitch
 
 func _physics_process(delta: float) -> void:
+	if is_game_over:
+		return
+
+	survival_time += delta
+	time_label.text = "เวลา: %d วิ" % int(survival_time)
+
+	# ควบคุมผู้เล่น
 	var input_dir := Vector2.ZERO
 	if Input.is_key_pressed(KEY_W): input_dir.y -= 1.0
 	if Input.is_key_pressed(KEY_S): input_dir.y += 1.0
@@ -304,49 +309,68 @@ func _physics_process(delta: float) -> void:
 	player.velocity.z = dir.z * speed
 	player.move_and_slide()
 
-	krasue_time += delta
-	var to_player := player.global_position - krasue_node.global_position
-	var flat_to_player := Vector3(to_player.x, 0, to_player.z)
-	var dist := flat_to_player.length()
+	# อัปเดตกระสือทุกตัว
+	for k in krasues:
+		_update_krasue(k, delta)
 
-	if dist > 2.2:
-		var move_dir := flat_to_player.normalized()
-		krasue_node.global_position += move_dir * krasue_speed * delta
+	hp_label.text = "เลือด: %d" % int(player_hp)
+	if player_hp <= 0.0:
+		_game_over()
 
-	krasue_node.global_position.y = 1.65 + sin(krasue_time * 2.6) * 0.25
-	krasue_node.look_at(Vector3(player.global_position.x, krasue_node.global_position.y, player.global_position.z), Vector3.UP)
+func _update_krasue(k: Node3D, delta: float) -> void:
+	var t: float = k.get_meta("time") + delta
+	k.set_meta("time", t)
 
-	var t := 0.5 + 0.5 * sin(krasue_time * 4.2)
-	var active_color := COLOR_GREEN.lerp(COLOR_RED, t)
-	krasue_light.light_color = active_color
-	krasue_light.light_energy = 4.6 + abs(sin(krasue_time * 4.2)) * 2.6
+	var to_player := player.global_position - k.global_position
+	var flat := Vector3(to_player.x, 0, to_player.z)
+	var dist := flat.length()
 
-	var pulse := 1.0 + sin(krasue_time * 7.5) * 0.14
-	if orb_core_mesh != null:
-		orb_core_mesh.scale = Vector3.ONE * pulse
-		orb_core_mat.albedo_color = active_color
-		orb_core_mat.emission = active_color
-	if orb_halo_mesh != null:
-		orb_halo_mesh.scale = Vector3.ONE * (1.05 + sin(krasue_time * 5.0) * 0.18)
-		var halo_col := Color(active_color.r, active_color.g, active_color.b, 0.28)
-		orb_halo_mat.albedo_color = halo_col
-		orb_halo_mat.emission = active_color
+	if dist > 1.8:
+		var move_dir := flat.normalized()
+		k.global_position += move_dir * krasue_speed * delta
 
-	if orb_rings.size() >= 2:
-		orb_rings[0].rotation = Vector3(krasue_time * 2.2, krasue_time * 1.4, 0.4)
-		orb_rings[1].rotation = Vector3(-krasue_time * 1.8, krasue_time * 2.5, -0.5)
-		var r0_mat := orb_rings[0].material_override as StandardMaterial3D
-		var r1_mat := orb_rings[1].material_override as StandardMaterial3D
-		if r0_mat != null:
-			r0_mat.albedo_color = active_color
-			r0_mat.emission = active_color
-		if r1_mat != null:
-			var opp := COLOR_RED.lerp(COLOR_GREEN, t)
-			r1_mat.albedo_color = opp
-			r1_mat.emission = opp
+	k.global_position.y = 1.65 + sin(t * 2.6) * 0.25
+	k.look_at(Vector3(player.global_position.x, k.global_position.y, player.global_position.z), Vector3.UP)
 
-	if scream_cooldown > 0.0:
-		scream_cooldown -= delta
-	if dist < 10.0 and scream_cooldown <= 0.0 and scream_player.stream != null:
-		scream_player.play()
-		scream_cooldown = 7.0
+	# แสงกระพริบ
+	var light: OmniLight3D = k.get_meta("light")
+	var pulse_t := 0.5 + 0.5 * sin(t * 4.2)
+	var active_color := COLOR_GREEN.lerp(COLOR_RED, pulse_t)
+	light.light_color = active_color
+	light.light_energy = 4.6 + abs(sin(t * 4.2)) * 2.6
+
+	# โจมตีเมื่อใกล้
+	var atk_cd: float = k.get_meta("attack_cooldown")
+	if atk_cd > 0.0:
+		k.set_meta("attack_cooldown", atk_cd - delta)
+	elif dist < 2.2:
+		player_hp -= 18.0
+		k.set_meta("attack_cooldown", 1.4)
+		if scream_player.stream != null and not scream_player.playing:
+			scream_player.global_position = k.global_position
+			scream_player.play()
+
+func _game_over() -> void:
+	is_game_over = true
+	gameover_label.visible = true
+	restart_btn.visible = true
+	hp_label.text = "เลือด: 0"
+
+func _restart_game() -> void:
+	# รีเซ็ตค่า
+	player_hp = max_hp
+	survival_time = 0.0
+	is_game_over = false
+	gameover_label.visible = false
+	restart_btn.visible = false
+	player.position = Vector3(0, 1.0, 10)
+	yaw = 0.0
+	pitch = 0.0
+	player.rotation.y = 0.0
+	camera.rotation.x = 0.0
+
+	# ลบกระสือเก่าแล้วสร้างใหม่
+	for k in krasues:
+		k.queue_free()
+	krasues.clear()
+	_setup_krasues()
