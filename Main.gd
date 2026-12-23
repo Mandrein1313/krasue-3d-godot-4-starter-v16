@@ -1,376 +1,215 @@
-extends Node3D
-
-var player: CharacterBody3D
-var camera: Camera3D
-var flashlight: SpotLight3D
-var scream_player: AudioStreamPlayer3D
-
-var speed := 5.0
-var yaw := 0.0
-var pitch := 0.0
-var touch_move := Vector2.ZERO
-var is_mobile_ui := true
-
-# ระบบเลือดและเกม
-var player_hp := 100.0
-var max_hp := 100.0
-var is_game_over := false
-var survival_time := 0.0
-var hp_label: Label
-var time_label: Label
-var gameover_label: Label
-var restart_btn: Button
-
-# กระสือหลายตัว
-var krasues: Array[Node3D] = []
-var krasue_speed := 2.3
-const MAX_KRASUES := 3
-
-const COLOR_GREEN := Color(0.08, 1.0, 0.25)
-const COLOR_RED := Color(1.0, 0.08, 0.08)
-
-func _ready() -> void:
-	_setup_environment()
-	_setup_ground()
-	_setup_player()
-	_setup_krasues()
-	_setup_hud()
-
-func _setup_environment() -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.10, 0.13, 0.20)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.62, 0.78)
-	env.ambient_light_energy = 1.65
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.18, 0.22, 0.30)
-	env.fog_density = 0.014
-
-	var world_env := WorldEnvironment.new()
-	world_env.environment = env
-	add_child(world_env)
-
-	var moon := DirectionalLight3D.new()
-	moon.light_color = Color(0.85, 0.90, 1.0)
-	moon.light_energy = 1.35
-	moon.rotation_degrees = Vector3(-48, -32, 0)
-	add_child(moon)
-
 func _setup_ground() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+
+	# ========== พื้นหลัก ==========
 	var ground_body := StaticBody3D.new()
 	var mesh_inst := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(80, 80)
+	plane.size = Vector2(120, 120)
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.24, 0.31, 0.22)
-	mat.roughness = 0.90
+	mat.albedo_color = Color(0.22, 0.28, 0.18)
+	mat.roughness = 0.92
 	plane.material = mat
 	mesh_inst.mesh = plane
 	ground_body.add_child(mesh_inst)
 
 	var col := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(80, 0.2, 80)
+	box.size = Vector3(120, 0.2, 120)
 	col.shape = box
 	col.position = Vector3(0, -0.1, 0)
 	ground_body.add_child(col)
 	add_child(ground_body)
 
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 42
-	for i in range(28):
+	# ========== ทุ่งนา (พื้นสีเขียวเข้ม + ต้นข้าว) ==========
+	_create_rice_field(Vector3(18, 0.02, 12), 22, 16, rng)
+	_create_rice_field(Vector3(-25, 0.02, -8), 18, 14, rng)
+
+	# ========== ป่ากล้วย ==========
+	_create_banana_forest(Vector3(-15, 0, 20), 18, rng)
+	_create_banana_forest(Vector3(25, 0, -22), 14, rng)
+	_create_banana_forest(Vector3(-30, 0, -25), 12, rng)
+
+	# ========== หมู่บ้านร้าง ==========
+	_create_abandoned_village(Vector3(5, 0, -18), rng)
+
+	# ต้นไม้ทั่วไปเพิ่มเติมรอบ ๆ
+	for i in range(35):
 		var angle := rng.randf() * TAU
-		var dist := rng.randf_range(8.0, 32.0)
+		var dist := rng.randf_range(18.0, 48.0)
 		var tx := cos(angle) * dist
 		var tz := sin(angle) * dist
-		var tree := MeshInstance3D.new()
+		_create_simple_tree(Vector3(tx, 0, tz), rng)
+
+func _create_rice_field(center: Vector3, width: float, depth: float, rng: RandomNumberGenerator) -> void:
+	# พื้นทุ่งนา
+	var field := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(width, depth)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.18, 0.38, 0.15)
+	mat.roughness = 0.95
+	plane.material = mat
+	field.mesh = plane
+	field.position = center
+	add_child(field)
+
+	# ต้นข้าวสั้น ๆ
+	var count := int(width * depth * 0.35)
+	for i in range(count):
+		var x := center.x + rng.randf_range(-width * 0.45, width * 0.45)
+		var z := center.z + rng.randf_range(-depth * 0.45, depth * 0.45)
+		var rice := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.25
-		cyl.bottom_radius = 0.4
-		cyl.height = 5.0
-		var tmat := StandardMaterial3D.new()
-		tmat.albedo_color = Color(0.32, 0.22, 0.16)
-		cyl.material = tmat
-		tree.mesh = cyl
-		tree.position = Vector3(tx, 2.5, tz)
-		add_child(tree)
+		cyl.top_radius = 0.03
+		cyl.bottom_radius = 0.04
+		cyl.height = rng.randf_range(0.35, 0.55)
+		var rmat := StandardMaterial3D.new()
+		rmat.albedo_color = Color(0.25, 0.48, 0.18)
+		cyl.material = rmat
+		rice.mesh = cyl
+		rice.position = Vector3(x, cyl.height * 0.5, z)
+		add_child(rice)
 
-func _setup_player() -> void:
-	player = CharacterBody3D.new()
-	player.position = Vector3(0, 1.0, 10)
-	var col := CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.35
-	cap.height = 1.8
-	col.shape = cap
-	col.position = Vector3(0, 0.9, 0)
-	player.add_child(col)
+func _create_banana_forest(center: Vector3, radius: float, rng: RandomNumberGenerator) -> void:
+	var count := rng.randi_range(14, 22)
+	for i in range(count):
+		var angle := rng.randf() * TAU
+		var dist := rng.randf_range(1.5, radius)
+		var pos := center + Vector3(cos(angle) * dist, 0, sin(angle) * dist)
+		_create_banana_tree(pos, rng)
 
-	camera = Camera3D.new()
-	camera.position = Vector3(0, 1.6, 0)
-	player.add_child(camera)
+func _create_banana_tree(pos: Vector3, rng: RandomNumberGenerator) -> void:
+	var root := Node3D.new()
+	root.position = pos
 
-	flashlight = SpotLight3D.new()
-	flashlight.light_color = Color(1.0, 0.97, 0.88)
-	flashlight.light_energy = 7.0
-	flashlight.spot_range = 34.0
-	flashlight.spot_angle = 40.0
-	camera.add_child(flashlight)
+	# ลำต้น
+	var trunk := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.12
+	cyl.bottom_radius = 0.18
+	cyl.height = rng.randf_range(3.8, 5.2)
+	var tmat := StandardMaterial3D.new()
+	tmat.albedo_color = Color(0.35, 0.28, 0.12)
+	cyl.material = tmat
+	trunk.mesh = cyl
+	trunk.position.y = cyl.height * 0.5
+	root.add_child(trunk)
 
-	add_child(player)
+	# ใบกล้วย (ใช้กล่องแบน ๆ เอียง)
+	var leaf_mat := StandardMaterial3D.new()
+	leaf_mat.albedo_color = Color(0.20, 0.45, 0.16)
+	leaf_mat.roughness = 0.8
 
-func _create_one_krasue(pos: Vector3) -> Node3D:
-	var krasue_node := Node3D.new()
-	krasue_node.position = pos
+	for j in range(5):
+		var leaf := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.15, 0.04, rng.randf_range(1.6, 2.4))
+		leaf.mesh = box
+		leaf.material_override = leaf_mat
+		leaf.position = Vector3(0, cyl.height - 0.3, 0)
+		leaf.rotation_degrees = Vector3(
+			rng.randf_range(-25, 25),
+			j * 72.0 + rng.randf_range(-15, 15),
+			rng.randf_range(-40, 40)
+		)
+		root.add_child(leaf)
 
-	var model_path := "res://models/krasue.glb"
-	if ResourceLoader.exists(model_path):
-		var packed := load(model_path) as PackedScene
-		if packed != null:
-			var model := packed.instantiate()
-			model.scale = Vector3(1.0, 1.0, 1.0)
-			_apply_krasue_materials(model)
-			krasue_node.add_child(model)
-	else:
-		var fallback := MeshInstance3D.new()
-		fallback.mesh = SphereMesh.new()
-		krasue_node.add_child(fallback)
+	add_child(root)
 
-	_setup_fire_orb(krasue_node)
+func _create_simple_tree(pos: Vector3, rng: RandomNumberGenerator) -> void:
+	var trunk := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.18
+	cyl.bottom_radius = 0.28
+	cyl.height = rng.randf_range(4.0, 6.0)
+	var tmat := StandardMaterial3D.new()
+	tmat.albedo_color = Color(0.30, 0.20, 0.14)
+	cyl.material = tmat
+	trunk.mesh = cyl
+	trunk.position = pos + Vector3(0, cyl.height * 0.5, 0)
+	add_child(trunk)
 
-	var light := OmniLight3D.new()
-	light.light_color = COLOR_GREEN
-	light.light_energy = 5.5
-	light.omni_range = 13.0
-	light.position = Vector3(0, 0.35, 0)
-	krasue_node.add_child(light)
-	krasue_node.set_meta("light", light)
-	krasue_node.set_meta("time", randf() * 10.0)
-	krasue_node.set_meta("attack_cooldown", 0.0)
+	# ทรงพุ่มง่าย ๆ
+	var crown := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = rng.randf_range(1.3, 1.9)
+	sphere.height = sphere.radius * 2.0
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(0.18, 0.35, 0.14)
+	sphere.material = cmat
+	crown.mesh = sphere
+	crown.position = pos + Vector3(0, cyl.height + 0.6, 0)
+	add_child(crown)
 
-	add_child(krasue_node)
-	return krasue_node
+func _create_abandoned_village(center: Vector3, rng: RandomNumberGenerator) -> void:
+	# บ้าน 1
+	_create_ruined_house(center + Vector3(-6, 0, 0), 0, rng)
+	# บ้าน 2
+	_create_ruined_house(center + Vector3(7, 0, -4), 25, rng)
+	# บ้าน 3 (พังกว่า)
+	_create_ruined_house(center + Vector3(1, 0, 8), -15, rng)
 
-func _setup_krasues() -> void:
-	var positions = [
-		Vector3(0, 1.8, -8),
-		Vector3(12, 1.8, -5),
-		Vector3(-10, 1.8, -12)
+	# รั้วไม้เก่า
+	for i in range(8):
+		var post := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.08
+		cyl.bottom_radius = 0.10
+		cyl.height = 1.4
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.28, 0.18, 0.10)
+		cyl.material = mat
+		post.mesh = cyl
+		post.position = center + Vector3(-12 + i * 1.8, 0.7, 12)
+		add_child(post)
+
+func _create_ruined_house(pos: Vector3, rot_y: float, rng: RandomNumberGenerator) -> void:
+	var house := Node3D.new()
+	house.position = pos
+	house.rotation_degrees.y = rot_y
+
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = Color(0.45, 0.38, 0.28)
+	wall_mat.roughness = 0.95
+
+	var roof_mat := StandardMaterial3D.new()
+	roof_mat.albedo_color = Color(0.25, 0.18, 0.12)
+
+	# พื้นบ้าน
+	var floor := MeshInstance3D.new()
+	var floor_mesh := BoxMesh.new()
+	floor_mesh.size = Vector3(5.5, 0.25, 4.5)
+	floor.mesh = floor_mesh
+	floor.material_override = wall_mat
+	floor.position.y = 0.12
+	house.add_child(floor)
+
+	# ผนัง 4 ด้าน (บางด้านพัง)
+	var walls = [
+		{"size": Vector3(5.5, 2.4, 0.25), "pos": Vector3(0, 1.3, -2.1)},
+		{"size": Vector3(5.5, 2.4, 0.25), "pos": Vector3(0, 1.3, 2.1)},
+		{"size": Vector3(0.25, 2.4, 4.2), "pos": Vector3(-2.6, 1.3, 0)},
+		{"size": Vector3(0.25, 2.0, 4.2), "pos": Vector3(2.6, 1.1, 0)}  # ผนังพังต่ำกว่า
 	]
-	for p in positions:
-		krasues.append(_create_one_krasue(p))
+	for w in walls:
+		var wall := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = w["size"]
+		wall.mesh = bm
+		wall.material_override = wall_mat
+		wall.position = w["pos"]
+		house.add_child(wall)
 
-	scream_player = AudioStreamPlayer3D.new()
-	var audio_path := "res://audio/krasue.mp3"
-	if ResourceLoader.exists(audio_path):
-		scream_player.stream = load(audio_path)
-	scream_player.unit_size = 6.0
-	scream_player.max_distance = 35.0
-	add_child(scream_player)
+	# หลังคาเอียง (พัง)
+	var roof := MeshInstance3D.new()
+	var roof_mesh := BoxMesh.new()
+	roof_mesh.size = Vector3(6.2, 0.2, 5.2)
+	roof.mesh = roof_mesh
+	roof.material_override = roof_mat
+	roof.position = Vector3(0, 2.7, 0)
+	roof.rotation_degrees.x = 12
+	house.add_child(roof)
 
-func _apply_krasue_materials(root: Node) -> void:
-	var eye_mat := StandardMaterial3D.new()
-	eye_mat.albedo_color = Color(1.0, 0.08, 0.08)
-	eye_mat.emission_enabled = true
-	eye_mat.emission = Color(1.0, 0.05, 0.05)
-	eye_mat.emission_energy_multiplier = 4.5
-
-	var hair_mat := StandardMaterial3D.new()
-	hair_mat.albedo_color = Color(0.05, 0.05, 0.06)
-	hair_mat.roughness = 0.85
-
-	_walk_nodes(root, eye_mat, hair_mat)
-
-func _walk_nodes(node: Node, eye_mat: StandardMaterial3D, hair_mat: StandardMaterial3D) -> void:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		var nname := mi.name.to_lower()
-		if "eye" in nname:
-			mi.material_override = eye_mat
-		elif "hair" in nname:
-			mi.material_override = hair_mat
-	for child in node.get_children():
-		_walk_nodes(child, eye_mat, hair_mat)
-
-func _setup_fire_orb(parent: Node3D) -> void:
-	var orb_anchor := Node3D.new()
-	orb_anchor.position = Vector3(0.0, 0.15, 0.0)
-	parent.add_child(orb_anchor)
-
-	var core := MeshInstance3D.new()
-	var core_sphere := SphereMesh.new()
-	core_sphere.radius = 0.34
-	core_sphere.height = 0.68
-	core.mesh = core_sphere
-	var core_mat := StandardMaterial3D.new()
-	core_mat.albedo_color = COLOR_GREEN
-	core_mat.emission_enabled = true
-	core_mat.emission = COLOR_GREEN
-	core_mat.emission_energy_multiplier = 4.5
-	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	core.material_override = core_mat
-	orb_anchor.add_child(core)
-	parent.set_meta("orb_core", core)
-	parent.set_meta("orb_core_mat", core_mat)
-
-func _setup_hud() -> void:
-	var canvas := CanvasLayer.new()
-
-	hp_label = Label.new()
-	hp_label.text = "เลือด: 100"
-	hp_label.position = Vector2(20, 18)
-	hp_label.add_theme_font_size_override("font_size", 28)
-	canvas.add_child(hp_label)
-
-	time_label = Label.new()
-	time_label.text = "เวลา: 0 วิ"
-	time_label.position = Vector2(20, 55)
-	time_label.add_theme_font_size_override("font_size", 24)
-	canvas.add_child(time_label)
-
-	gameover_label = Label.new()
-	gameover_label.text = "คุณถูกกระสือกิน!\nกดปุ่มด้านล่างเพื่อเริ่มใหม่"
-	gameover_label.position = Vector2(200, 280)
-	gameover_label.add_theme_font_size_override("font_size", 32)
-	gameover_label.visible = false
-	canvas.add_child(gameover_label)
-
-	restart_btn = Button.new()
-	restart_btn.text = "เริ่มใหม่"
-	restart_btn.position = Vector2(500, 420)
-	restart_btn.size = Vector2(200, 70)
-	restart_btn.visible = false
-	restart_btn.pressed.connect(_restart_game)
-	canvas.add_child(restart_btn)
-
-	if is_mobile_ui:
-		var btn_up := _make_btn("▲", Vector2(95, 510), Vector2(68, 68))
-		btn_up.button_down.connect(func(): touch_move.y = -1.0)
-		btn_up.button_up.connect(func(): touch_move.y = 0.0)
-		canvas.add_child(btn_up)
-
-		var btn_dn := _make_btn("▼", Vector2(95, 625), Vector2(68, 68))
-		btn_dn.button_down.connect(func(): touch_move.y = 1.0)
-		btn_dn.button_up.connect(func(): touch_move.y = 0.0)
-		canvas.add_child(btn_dn)
-
-		var btn_l := _make_btn("◄", Vector2(20, 568), Vector2(68, 68))
-		btn_l.button_down.connect(func(): touch_move.x = -1.0)
-		btn_l.button_up.connect(func(): touch_move.x = 0.0)
-		canvas.add_child(btn_l)
-
-		var btn_r := _make_btn("►", Vector2(170, 568), Vector2(68, 68))
-		btn_r.button_down.connect(func(): touch_move.x = 1.0)
-		btn_r.button_up.connect(func(): touch_move.x = 0.0)
-		canvas.add_child(btn_r)
-
-		var btn_light := _make_btn("ไฟฉาย", Vector2(1110, 580), Vector2(130, 72))
-		btn_light.pressed.connect(func(): flashlight.visible = not flashlight.visible)
-		canvas.add_child(btn_light)
-
-	add_child(canvas)
-
-func _make_btn(txt: String, pos: Vector2, sz: Vector2) -> Button:
-	var b := Button.new()
-	b.text = txt
-	b.position = pos
-	b.size = sz
-	b.modulate = Color(1, 1, 1, 0.72)
-	return b
-
-func _input(event: InputEvent) -> void:
-	if is_game_over:
-		return
-	if event is InputEventScreenDrag:
-		yaw -= event.relative.x * 0.005
-		pitch = clamp(pitch - event.relative.y * 0.004, -1.0, 1.0)
-		player.rotation.y = yaw
-		camera.rotation.x = pitch
-
-func _physics_process(delta: float) -> void:
-	if is_game_over:
-		return
-
-	survival_time += delta
-	time_label.text = "เวลา: %d วิ" % int(survival_time)
-
-	# ควบคุมผู้เล่น
-	var input_dir := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W): input_dir.y -= 1.0
-	if Input.is_key_pressed(KEY_S): input_dir.y += 1.0
-	if Input.is_key_pressed(KEY_A): input_dir.x -= 1.0
-	if Input.is_key_pressed(KEY_D): input_dir.x += 1.0
-	if touch_move.length() > 0.01:
-		input_dir = touch_move
-
-	var dir := (player.transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
-	player.velocity.x = dir.x * speed
-	player.velocity.z = dir.z * speed
-	player.move_and_slide()
-
-	# อัปเดตกระสือทุกตัว
-	for k in krasues:
-		_update_krasue(k, delta)
-
-	hp_label.text = "เลือด: %d" % int(player_hp)
-	if player_hp <= 0.0:
-		_game_over()
-
-func _update_krasue(k: Node3D, delta: float) -> void:
-	var t: float = k.get_meta("time") + delta
-	k.set_meta("time", t)
-
-	var to_player := player.global_position - k.global_position
-	var flat := Vector3(to_player.x, 0, to_player.z)
-	var dist := flat.length()
-
-	if dist > 1.8:
-		var move_dir := flat.normalized()
-		k.global_position += move_dir * krasue_speed * delta
-
-	k.global_position.y = 1.65 + sin(t * 2.6) * 0.25
-	k.look_at(Vector3(player.global_position.x, k.global_position.y, player.global_position.z), Vector3.UP)
-
-	# แสงกระพริบ
-	var light: OmniLight3D = k.get_meta("light")
-	var pulse_t := 0.5 + 0.5 * sin(t * 4.2)
-	var active_color := COLOR_GREEN.lerp(COLOR_RED, pulse_t)
-	light.light_color = active_color
-	light.light_energy = 4.6 + abs(sin(t * 4.2)) * 2.6
-
-	# โจมตีเมื่อใกล้
-	var atk_cd: float = k.get_meta("attack_cooldown")
-	if atk_cd > 0.0:
-		k.set_meta("attack_cooldown", atk_cd - delta)
-	elif dist < 2.2:
-		player_hp -= 18.0
-		k.set_meta("attack_cooldown", 1.4)
-		if scream_player.stream != null and not scream_player.playing:
-			scream_player.global_position = k.global_position
-			scream_player.play()
-
-func _game_over() -> void:
-	is_game_over = true
-	gameover_label.visible = true
-	restart_btn.visible = true
-	hp_label.text = "เลือด: 0"
-
-func _restart_game() -> void:
-	# รีเซ็ตค่า
-	player_hp = max_hp
-	survival_time = 0.0
-	is_game_over = false
-	gameover_label.visible = false
-	restart_btn.visible = false
-	player.position = Vector3(0, 1.0, 10)
-	yaw = 0.0
-	pitch = 0.0
-	player.rotation.y = 0.0
-	camera.rotation.x = 0.0
-
-	# ลบกระสือเก่าแล้วสร้างใหม่
-	for k in krasues:
-		k.queue_free()
-	krasues.clear()
-	_setup_krasues()
+	add_child(house)
